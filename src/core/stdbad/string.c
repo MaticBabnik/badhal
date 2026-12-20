@@ -1,6 +1,7 @@
 #include "./string.h"
 #include "./ctype.h"
 #include "./stdlib.h"
+#include "../intrin.h"
 
 typedef union {
     u8 *b;

@@ -6,7 +6,7 @@
 
 #ifdef RTASSERT
 
-void sys_trap(const char *msg);
+[[noreturn]] void sys_trap(const char *msg);
 
 #define ASSERT(expr, msg)                                                      \
     do {                                                                       \

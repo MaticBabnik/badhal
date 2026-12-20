@@ -14,4 +14,5 @@
         "editor.defaultFormatter": "xaver.clang-format"
     },
     "vscode-serial-monitor.customBaudRates": [460800, 921600],
+    "cortex-debug.gdbPath": "/usr/bin/gdb"
 }

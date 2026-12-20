@@ -35,3 +35,13 @@ void nvic_clear_pending(NVIC_IRQ_t irq) {
 
     NVIC->ICPR[nvic_reg] = nvic_bit;
 }
+
+#if BAD_RELOCATE_ISR
+void nvic_set_handler(NVIC_IRQ_t irq, isr_t handler) {
+    isr_t *table = (isr_t *) SCB->VTOR;
+
+    table[irq + 16] = handler; // first 16 entries are system exceptions
+    a_dsb();
+    a_isb();
+}
+#endif

@@ -22,6 +22,7 @@ typedef struct {
 #define USART_CR1_UE (1UL << 0)
 #define USART_CR1_RE (1UL << 2)
 #define USART_CR1_TE (1UL << 3)
+#define USART_CR1_FIFOEN (1UL << 29)
 
 #define USART_ISR_REACK (1UL << 22)
 #define USART_ISR_TEACK (1UL << 21)

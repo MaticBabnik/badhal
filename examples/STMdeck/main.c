@@ -23,6 +23,9 @@ void _crash_printf(const char *fmt, ...);
 #define CRASH_IMPL
 #include "bsp/crash.h"
 
+#define PALETTE_IMPL
+#include "palette.h"
+
 #include "loader/loader.h"
 
 // SDRAM framebuffer base address; uncached
@@ -41,8 +44,13 @@ static u8 *const l2fb1 = (u8 *) (SDRAMF_BASE + 2 * FB16_SIZE);
 static u16 *volatile l1draw = l1fb1;
 static u16 *volatile l1disp = l1fb2;
 volatile i32 ltdcSwap = 0;
+volatile i32 frameWait = 0;
 
 static void adc_joy_read(u16 *x, u16 *y);
+
+typedef struct {
+    u8 A, B, X, Y, Joy, User;
+} ButtonState_t;
 
 u8 qspi_jedec_ids[2][3];
 
@@ -80,55 +88,65 @@ static void paint_clock() {
     paint_string(l2fb1, 480, 346, 10, 0xff, printbuf);
 }
 
-static void paint_joy(u16 jx, u16 jy) {
+static void paint_joy(u16 jx, u16 jy, bool pressed) {
+    const u32 scx = 80;
+    const u32 scy = 100;
+    const u32 r = 51;
+    const u32 sr = r + 4;
+
     const u32 start = 96;
     const u32 end = 232;
 
-    for (u32 y = start; y < end; y++) {
-        for (u32 x = start; x < end; x++) {
-            l2fb1[y * 480 + x] = 0x88;
+    for (u32 y = scy - sr; y < scy + sr; y++) {
+        for (u32 x = scx - sr; x < scx + sr; x++) {
+            l2fb1[y * 480 + x] = C_A(C_BLACK, 8);
         }
     }
 
-    // scale values down to [0,127]
-    jx >>= 3;
-    jy >>= 3;
+    // scale values down to ~102
+    jx = jx / 10;
+    jy = jy / 10;
 
-    u32 cx = 100 + jx;
-    u32 cy = 100 + jy;
+    u32 cx = scx - r + jx;
+    u32 cy = scy - r + jy;
 
     u32 sx = cx - 4;
     u32 ex = cx + 4;
     u32 sy = cy - 4;
     u32 ey = cy + 4;
 
+    u8 color = pressed ? CO_RED : CO_WHITE;
+
     for (u32 y = sy; y < ey; y++) {
         for (u32 x = sx; x < ex; x++) {
-            l2fb1[y * 480 + x] = 0xff;
+            l2fb1[y * 480 + x] = color;
         }
     }
 }
 
-static void qspi_hexdump() {
-    // QSPI hexdump
-    u8 *addr = (u8 *) 0x90000000;
-    for (u32 y = 40; y < 260; y += 10) {
-        // print offset (4 digits), 16 bytes hex, 16 bytes ascii
+static void paint_button(const char *label, u32 x, u32 y, bool pressed) {
+    u8 color = pressed ? CO_RED : C_A(C_GRAY, 0x8);
 
-        // lowkey crime
-        stbsp_snprintf(
-            printbuf, 1024,
-            "%04X: %02X %02X %02X %02X %02X %02X %02X %02X "
-            "%02X %02X %02X %02X %02X %02X %02X %02X |",
-            ((u32) addr) & 0xffff, addr[0], addr[1], addr[2], addr[3], addr[4],
-            addr[5], addr[6], addr[7], addr[8], addr[9], addr[10], addr[11],
-            addr[12], addr[13], addr[14], addr[15]
-        );
-
-        paint_string(l2fb1, 480, 10, y, 0xff, printbuf);
-        paint_string_by_len(l2fb1, 480, 340, y, 0xff, addr, 16);
-        addr += 16;
+    for (u32 py = y - 8; py < y + 8; py++) {
+        for (u32 px = x - 8; px < x + 8; px++) {
+            l2fb1[py * 480 + px] = color;
+        }
     }
+
+    paint_string(l2fb1, 480, x + -3, y - 4, CO_BLACK, label);
+}
+
+static void paint_buttons(const ButtonState_t *buttons) {
+    const u32 scx = 400;
+    const u32 scy = 100;
+    const u32 r = 50;
+
+    paint_button("Y", scx, scy - r, buttons->Y);
+    paint_button("X", scx - r, scy, buttons->X);
+    paint_button("B", scx + r, scy, buttons->B);
+    paint_button("A", scx, scy + r, buttons->A);
+
+    paint_button("U", 50, 250, buttons->User);
 }
 
 static void badfs_listing() {
@@ -143,7 +161,7 @@ static void badfs_listing() {
         stbsp_snprintf(
             printbuf, 1024, "%s (%u KiB)", info.path, info.size >> 10
         );
-        paint_string(l2fb1, 480, 10, 40 + i * 10, 0xff, printbuf);
+        paint_string(l2fb1, 480, 200, 140 + i * 10, CO_LTBLUE, printbuf);
     }
 }
 
@@ -195,8 +213,38 @@ static void adc_joy_read(u16 *x, u16 *y) {
     while (!(ADC1->ISR & ADC_ISR_JEOS)) {
     }
     ADC1->ISR = ADC_ISR_JEOS;
-    *x = 1023 - (u16) ADC1->JDR1;
-    *y = (u16) ADC1->JDR2;
+    *x = (u16) ADC1->JDR1;
+    *y = 1023 - (u16) ADC1->JDR2;
+}
+
+ButtonState_t buttons;
+
+static void btns_init() {
+    buttons.A = 0;
+    buttons.B = 0;
+    buttons.X = 0;
+    buttons.Y = 0;
+    buttons.Joy = 0;
+    buttons.User = 0;
+
+    gpio_init_input(GPIOF, 8, GP_PullUp);
+    gpio_init_input(GPIOD, 3, GP_PullUp);
+    gpio_init_input(GPIOI, 2, GP_PullUp);
+    gpio_init_input(GPIOB, 15, GP_PullUp);
+    gpio_init_input(GPIOB, 4, GP_PullUp);
+    // we don't init User button; it's used during boot and comes preconfigured
+    // :)
+}
+
+static void btns_read() {
+    buttons.A = !gpio_read(GPIOI, 2);
+    buttons.B = !gpio_read(GPIOB, 4);
+    buttons.X = !gpio_read(GPIOD, 3);
+    buttons.Y = !gpio_read(GPIOB, 15);
+
+    buttons.Joy = !gpio_read(GPIOF, 8);
+
+    buttons.User = gpio_read(GPIOC, 13);
 }
 
 static i32 main() {
@@ -205,17 +253,33 @@ static i32 main() {
     usart_send_string(USART3, "\x1b[0mBadHAL\r\n-------------\r\n");
     usart_send_string(USART3, "Hello, World!\r\n");
 
-    paint_string(l2fb1, 480, 10, 10, 0xff, "BadHAL");
-    paint_string(l2fb1, 480, 10, 20, 0xff, "-------------");
-    paint_string(l2fb1, 480, 10, 30, 0xff, "BadFS:");
+    for (u32 a = 0; a < 15; a++) {
+        for (u32 c = 0; c < 15; c++) {
+            u32 bx = 480 - 4 * 16 + a * 4;
+            u32 by = 272 - 4 * 16 + c * 4;
+
+            for (u32 y = 0; y < 4; y++) {
+                for (u32 x = 0; x < 4; x++) {
+                    l2fb1[(by + y) * 480 + (bx + x)] = C_A(a, c);
+                }
+            }
+        }
+    }
+
+    paint_string(l2fb1, 480, 200, 110, CO_WHITE, "BadHAL");
+    paint_string(l2fb1, 480, 200, 120, CO_GRAY, "-------------");
+    paint_string(l2fb1, 480, 200, 130, CO_WHITE, "BadFS:");
 
     badfs_listing();
 
     // double the buffer; double the painting (~~not double the fun~~ it is
     // double the fun)
-    draw_bmp("/fih.bmp", l1fb1, 0, 0);
-    draw_bmp("/badhal.bmp", l1fb1, 100, 100);
-    draw_bmp("/drool.bmp", l1fb2, 0, 0);
+    // draw_bmp("/fih.bmp", l1fb1, 0, 0);
+    memset16(l1fb1, 0x0000, 480 * 272);
+    draw_bmp("/badhal.bmp", l1fb1, (480 - 94) / 2, 0);
+    memset16(l1fb2, 0xffff, 480 * 272);
+    // draw_bmp("/drool.bmp", l1fb2, 0, 0);
+    draw_bmp("/badhal.bmp", l1fb2, (480 - 94) / 2, 0);
 
     u16 x = 512, y = 512;
 
@@ -223,14 +287,26 @@ static i32 main() {
 
     for (;;) {
         adc_joy_read(&x, &y);
+        btns_read();
         paint_clock();
-        // paint_joy(x, y);
+        paint_joy(x, y, buttons.Joy);
+        paint_buttons(&buttons);
+
+        printf(
+            "Joy %4u %4u | A=%d B=%d X=%d Y=%d Joy=%d\r\n", x, y, buttons.A,
+            buttons.B, buttons.X, buttons.Y, buttons.Joy
+        );
 
         // holy double buffering
         now = gpio_read(GPIOC, 13);
         if (now && !prev) {
             ltdcSwap = 1;
             while (ltdcSwap) {
+                // a_wfi();
+            }
+        } else {
+            frameWait = 1;
+            while (frameWait) {
                 // a_wfi();
             }
         }
@@ -240,23 +316,23 @@ static i32 main() {
 
 static void qspi_bootloader() {
     char buf[128];
-    paint_string(l2fb1, 480, 10, 10, 0xff, "BadHAL QSPI Bootloader");
+    paint_string(l2fb1, 480, 10, 10, CO_WHITE, "BadHAL QSPI Bootloader");
 
-    paint_string(l2fb1, 480, 10, 30, 0xff, "Anoterh day naother odla");
-    paint_string(l2fb1, 480, 10, 40, 0xff, "r");
+    paint_string(l2fb1, 480, 10, 30, CO_GREEN, "Anoterh day naother odla");
+    paint_string(l2fb1, 480, 10, 40, CO_GREEN, "r");
 
-    paint_string(l2fb1, 480, 10, 60, 0xff, "JEDEC IDs:");
+    paint_string(l2fb1, 480, 10, 60, CO_WHITE, "JEDEC IDs:");
 
     stbsp_snprintf(
         buf, 128, "%02X %02X %02X", qspi_jedec_ids[0][0], qspi_jedec_ids[0][1],
         qspi_jedec_ids[0][2]
     );
-    paint_string(l2fb1, 480, 20, 70, 0xff, buf);
+    paint_string(l2fb1, 480, 20, 70, CO_GRAY, buf);
     stbsp_snprintf(
         buf, 128, "%02X %02X %02X", qspi_jedec_ids[1][0], qspi_jedec_ids[1][1],
         qspi_jedec_ids[1][2]
     );
-    paint_string(l2fb1, 480, 20, 80, 0xff, buf);
+    paint_string(l2fb1, 480, 20, 80, CO_GRAY, buf);
 
     loader_main(USART3);
 }
@@ -299,6 +375,10 @@ static void adc_init() {
     ADC1->JSQR = (1ul << 0ul) | // JL = 2 conversions
                  (0ul << 9ul) | // JSQ1 = ch0
                  (1ul << 15ul); // JSQ2 = ch1
+
+    // preselect ch0/ch1 so their analog switches actually connect the pins
+    // to the ADC (PCSEL resets to 0 = all switches open -> floating input)
+    ADC1->PCSEL = (1ul << 0ul) | (1ul << 1ul);
 
     // enable ADC1
     ADC1->ISR = ADC_ISR_ADRDY; // clear stale flag
@@ -349,6 +429,16 @@ static void setup_ltdc_v2() {
     ltdc_layer_setup_buffer_auto(LTDC_Layer2, (u32) l2fb1);
     ltdc_layer_set_blending(LTDC_Layer2, LBF_PixXConst, LBF_PixXConst);
 
+    ltdc_layer_enable_clut(LTDC_Layer2);
+    for (u32 i = 0; i < 16; i++) {
+        ltdc_layer_clut_set(LTDC_Layer2, i + (i << 4), palette_colors[i]);
+    }
+
+    // STM will burn in hell for shadowing status registers with bit flags
+    // doing |= to set flags on shadowed registers DOESN'T FUCKING WORK
+    ltdc_reload_now();
+    // unless you do this; the other alternative would be to keep a copy in memory :(
+
     ltdc_layer_enable(LTDC_Layer1);
     ltdc_layer_enable(LTDC_Layer2);
 
@@ -376,6 +466,10 @@ void LTDC_IRQHandler() {
         ltdc_reload_vblank();
 
         ltdcSwap = 0;
+    }
+
+    if (frameWait) {
+        frameWait = 0;
     }
 
     ltdc_clear_interrupts(i);
@@ -556,11 +650,14 @@ void entry() {
 
     setup_qspi_mmap();
 
-    // setup ADC for the joystick
+    // setup inputs
     adc_init();
+    btns_init();
 
     main();
 }
+
+#pragma region QSPI bootloader callbacks
 
 u32 loader_cb_erase8k(u32 addr) {
     qspi_wren();
@@ -607,5 +704,4 @@ u32 loader_cb_read(u32 addr, u8 *data, u32 n) {
     return 0;
 }
 
-
-#include <core/stdbad/string.h>
+#pragma endregion QSPI bootloader callbacks

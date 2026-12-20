@@ -20,6 +20,20 @@ MEMORY
   RAM_D2   (xrw) : ORIGIN = 0x30000000, LENGTH = 288K
   RAM_D3   (xrw) : ORIGIN = 0x38000000, LENGTH = 64K
 }
+ 
+/* Memory region bounds */
+badld_itcm_wnullpage_start = ORIGIN(ITCMRAM) + 1024; /* Steal a KiB for null */ 
+
+badld_itcm_start   = ORIGIN(ITCMRAM);
+badld_itcm_end     = ORIGIN(ITCMRAM) + LENGTH(ITCMRAM);
+badld_dtcm_start   = ORIGIN(DTCMRAM);
+badld_dtcm_end     = ORIGIN(DTCMRAM) + LENGTH(DTCMRAM);
+badld_ram_d1_start = ORIGIN(RAM_D1);
+badld_ram_d1_end   = ORIGIN(RAM_D1) + LENGTH(RAM_D1);
+badld_ram_d2_start = ORIGIN(RAM_D2);
+badld_ram_d2_end   = ORIGIN(RAM_D2) + LENGTH(RAM_D2);
+badld_ram_d3_start = ORIGIN(RAM_D3);
+badld_ram_d3_end   = ORIGIN(RAM_D3) + LENGTH(RAM_D3);
 
 ENTRY(Reset_Handler)
 

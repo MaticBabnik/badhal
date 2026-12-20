@@ -9,7 +9,7 @@
 
             "servertype": "openocd",
             "runToEntryPoint": "entry",
-            "executable": "./build/badhal",
+            "executable": "./build/examples/${input:example}/${input:example}",
 
             "device": "STM32H750X",
             "svdFile": "${workspaceFolder}/STM32H750.svd",
@@ -22,11 +22,20 @@
             "cwd": "${workspaceFolder}",
 
             "servertype": "openocd",
-            "executable": "./build/badhal",
+            "executable": "./build/examples/${input:example}/${input:example}",
 
             "device": "STM32H750X",
             "svdFile": "${workspaceFolder}/STM32H750.svd",
             "configFiles": ["board/stm32h750b-disco.cfg"]
+        }
+    ],
+    "inputs": [
+        {
+            "id": "example",
+            "type": "pickString",
+            "description": "Example to debug",
+            "options": ["STMdeck", "memtest", "fast-interrupt"],
+            "default": "STMdeck"
         }
     ]
 }

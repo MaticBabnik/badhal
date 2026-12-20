@@ -59,7 +59,7 @@ If targeting clang also grab `clang`, `lld`, and `baremetal-compiler-rt`(AUR).
 Otherwise hunt down these deps for your system of choice.
 Make sure your compiler is new enough for C23
 
-Then you can setup the project by doing
+Then you can build the in-tree examples (`examples/`) by doing
 
 ```sh
 cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release
@@ -76,8 +76,11 @@ And then build and flash with
 
 ```sh
 cd build
-ninja burn # has build as a dependency
+ninja burn # has build as a dependency (or burn-reset)
 ```
+
+`burn` flashes the first example; pick another with
+`-DBADHAL_BURN_TARGET=<example>`, or use `ninja <example>-burn` directly.
 
 ## Debugging
 
@@ -85,6 +88,82 @@ The project is setup for VSCode debugging with Cortex-Debug.
 Pressing F5 should start a debug session.
 
 Make sure you rebuild and flash before debugging.
+
+---
+
+## Module stuff
+
+### Using BadHAL in your own project
+
+BadHAL works like the pico SDK: copy `badhal_import.cmake` into your project,
+point `BADHAL_PATH` at this repo (env var or `-DBADHAL_PATH=...`), and link
+only the modules you need.
+
+```cmake
+cmake_minimum_required(VERSION 3.24)
+include(badhal_import.cmake) # must come before project()
+project(my_app C ASM)
+badhal_init()
+
+add_executable(my_app main.c)
+target_link_libraries(my_app badhal_hal badhal_bsp badhal_gpio badhal_usart)
+
+# build-time config (defaults in src/core/config.h)
+target_compile_definitions(my_app PRIVATE BAD_RELOCATE_ISR=1)
+
+# optional: badhal_set_linker_script(my_app my_app.ld)
+badhal_add_extra_outputs(my_app) # my_app.bin + flash targets
+```
+
+```sh
+BADHAL_PATH=~/git/badhal cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release
+ninja -C build burn
+```
+
+Your app provides `void entry()`, which is called after `.data`/`.bss` setup.
+
+### Flashing
+
+`badhal_add_extra_outputs(<app>)` adds `<app>-burn` and `<app>-burn-reset`
+(`st-flash --connect-under-reset`). The first app passed to it also gets plain
+`burn` / `burn-reset`; with several apps in one project, choose which with
+`-DBADHAL_BURN_TARGET=<app>`.
+
+### Modules
+
+Modules are INTERFACE libraries, so their sources compile as part of your
+executable with your defines. Dependencies between modules are pulled in
+automatically. Each linked module also defines `LIB_<MODULE>=1`
+(e.g. `LIB_BADHAL_GPIO`).
+
+| Module | Contents |
+| --- | --- |
+| `badhal_hal` | startup, vector table, linker script, `sys_*`, core + stdbad (always needed) |
+| `badhal_bsp` | board bring-up: clocks, power, SDRAM, `bsp/crash.h` |
+| `badhal_clock` `badhal_debug` `badhal_gpio` `badhal_ltdc` `badhal_mpu` `badhal_nvic` `badhal_qspi` `badhal_usart` | drivers |
+| `badhal_badfs` `badhal_sprintf` `badhal_text` | libraries |
+| `badhal_loader` | QSPI flash loader protocol |
+| `badhal_memtest` | memory tester |
+
+### Config defines
+
+Set per app with `target_compile_definitions()`.
+
+| Define | Default | |
+| --- | --- | --- |
+| `BAD_RELOCATE_ISR` | `0` | Copy the vector table to RAM at boot; enables `nvic_set_handler()` |
+
+### CMake options
+
+| Option | Default | |
+| --- | --- | --- |
+| `BADHAL_PATH` | | Path to this repo (also read from the environment) |
+| `BADHAL_BURN_TARGET` | first app | Which app `burn` flashes |
+| `BADHAL_FLASH_ADDRESS` | `0x8000000` | Where `st-flash` writes the image |
+| `BADHAL_DEFAULT_LINKER_SCRIPT` | `linker/badhal_flash.ld` | Used unless `badhal_set_linker_script()` overrides it |
+| `USE_CLANG`, `GCC_PREFIX`, `CLANG_PATH`, `CLANG_RTLIB_PATH` | | Toolchain selection (see Building) |
+
+---
 
 ## Docs / learning
 

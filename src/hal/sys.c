@@ -39,17 +39,16 @@ void sys_allfaults() {
     SCB->SHCSR |=
         SCB_SHCSR_BUSFAULTENA
         | SCB_SHCSR_USGFAULTENA; // SCB_SHCSR_MEMFAULTENA (handled in mpu fns)
-    SCB->CCR |=
-        SCB_CCR_DIV_0_TRP; // | SCB_CCR_UNALIGN_TRP; (randomly dies in crash)
+    SCB->CCR |= SCB_CCR_DIV_0_TRP;
 }
 
-INLINE_NEVER void sys_trap(volatile char *msg) {
+[[noreturn]] INLINE_NEVER void sys_trap(volatile char *msg) {
     for (;;) {
         a_nop();
     }
 }
 
-void sys_reboot() {
+[[noreturn]] void sys_reboot() {
     SCB->AIRCR = ((0x5FA) << SCB_AIRCR_VECTKEY_Pos) | SCB_AIRCR_SYSRESETREQ;
     a_dsb();
     sys_trap("reboot");

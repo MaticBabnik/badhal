@@ -75,6 +75,6 @@ void sys_delay_ms(u32 time);
 
 void sys_allfaults();
 
-void sys_trap(volatile char *msg);
+[[noreturn]] void sys_trap(volatile char *msg);
 
-void sys_reboot();
+[[noreturn]] void sys_reboot();

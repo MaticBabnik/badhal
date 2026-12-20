@@ -1,4 +1,5 @@
 #include "./core/bad.h"
+#include "badhal.h"
 
 #pragma GCC push_options
 // If this gets optimized, we hang on startup
@@ -11,12 +12,20 @@ extern u32 _sbss;   // Start of .bss section
 extern u32 _ebss;   // End of .bss section
 extern u32 _estack; // Stack top
 INLINE_NEVER extern void entry();
+#if BAD_RELOCATE_ISR
+static void relocate_vectors();
+#endif
 
 #define INTPROTO(__name__)                                                     \
     void __name__() __attribute__((weak, noinline, alias("Default_Handler")));
 
 void Reset_Handler() {
-    asm volatile("ldr sp, =_estack");
+    // movw/movt instead of `ldr sp, =_estack`: the latter needs a literal pool
+    // that can land out of range depending on LTO partitioning
+    asm volatile("movw r0, #:lower16:_estack\n\t"
+                 "movt r0, #:upper16:_estack\n\t"
+                 "mov sp, r0" ::
+                     : "r0");
     volatile u32 *src, *dst;
 
     src = &_sidata;
@@ -25,6 +34,10 @@ void Reset_Handler() {
 
     for (dst = &_sbss; dst < &_ebss;)
         *(dst++) = 0;
+
+#if BAD_RELOCATE_ISR
+    relocate_vectors();
+#endif
 
     entry();
 }
@@ -356,5 +369,21 @@ __attribute__((section(".isr_vector"), used)) const isr_t g_pfnVectors[] = {
     WAKEUP_PIN_IRQHandler,
 };
 #pragma GCC diagnostic pop
+
+#if BAD_RELOCATE_ISR
+// VTOR needs the table aligned to its size rounded up to a power of two
+// (166 entries * 4B -> 1K)
+#define VECTOR_COUNT (sizeof(g_pfnVectors) / sizeof(g_pfnVectors[0]))
+static isr_t g_ramVectors[VECTOR_COUNT] __attribute__((aligned(1024)));
+
+static void relocate_vectors() {
+    for (u32 i = 0; i < VECTOR_COUNT; i++)
+        g_ramVectors[i] = g_pfnVectors[i];
+
+    SCB->VTOR = (u32) g_ramVectors;
+    a_dsb();
+    a_isb();
+}
+#endif
 
 #pragma GCC pop_options

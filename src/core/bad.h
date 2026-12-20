@@ -3,6 +3,7 @@
 */
 
 #pragma once
+#include "config.h"
 #include "numeric.h"
 #include "compiler.h"
 #include "assert.h"
