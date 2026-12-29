@@ -88,3 +88,28 @@ INLINE_ALWAYS bool sys_dcache_enabled() {
 INLINE_ALWAYS bool sys_icache_enabled() {
     return (SCB->CCR & SCB_CCR_IC) >> SCB_CCR_IC_Pos;
 }
+
+// range ops work on whole 32-byte lines, keep DMA buffers line aligned
+INLINE_ALWAYS void sys_dcache_clean_range(const void *addr, u32 n) {
+    u32 end = (u32) addr + n;
+    a_dsb();
+    for (u32 a = (u32) addr & ~31u; a < end; a += 32) SCB->DCCMVAC = a;
+    a_dsb();
+    a_isb();
+}
+
+INLINE_ALWAYS void sys_dcache_invalidate_range(const void *addr, u32 n) {
+    u32 end = (u32) addr + n;
+    a_dsb();
+    for (u32 a = (u32) addr & ~31u; a < end; a += 32) SCB->DCIMVAC = a;
+    a_dsb();
+    a_isb();
+}
+
+INLINE_ALWAYS void sys_dcache_flush_range(const void *addr, u32 n) {
+    u32 end = (u32) addr + n;
+    a_dsb();
+    for (u32 a = (u32) addr & ~31u; a < end; a += 32) SCB->DCCIMVAC = a;
+    a_dsb();
+    a_isb();
+}

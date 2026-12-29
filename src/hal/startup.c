@@ -11,9 +11,19 @@ extern u32 _edata;  // End of .data section in SRAM
 extern u32 _sbss;   // Start of .bss section
 extern u32 _ebss;   // End of .bss section
 extern u32 _estack; // Stack top
-INLINE_NEVER extern void entry();
+
+// FAST_CODE, FAST_DATA, ISR_VECT: flash image, start and end in TCM
+// (FAST_BSS has no flash image)
+extern u32 _sifast_code, _sfast_code, _efast_code;
+extern u32 _sifast_data, _sfast_data, _efast_data;
+extern u32 _sfast_bss, _efast_bss;
 #if BAD_RELOCATE_ISR
-static void relocate_vectors();
+extern u32 _sivectors, _svectors, _evectors;
+#endif
+
+INLINE_NEVER extern void entry();
+#if BAD_NULL_PAGE
+static void protect_null_page();
 #endif
 
 #define INTPROTO(__name__)                                                     \
@@ -35,8 +45,31 @@ void Reset_Handler() {
     for (dst = &_sbss; dst < &_ebss;)
         *(dst++) = 0;
 
+    src = &_sifast_code;
+    for (dst = &_sfast_code; dst < &_efast_code;)
+        *(dst++) = *(src++);
+
+    src = &_sifast_data;
+    for (dst = &_sfast_data; dst < &_efast_data;)
+        *(dst++) = *(src++);
+
+    for (dst = &_sfast_bss; dst < &_efast_bss;)
+        *(dst++) = 0;
+
 #if BAD_RELOCATE_ISR
-    relocate_vectors();
+    src = &_sivectors;
+    for (dst = &_svectors; dst < &_evectors;)
+        *(dst++) = *(src++);
+
+    a_dsb();
+    SCB->VTOR = (u32) &_svectors;
+#endif
+
+    a_dsb();
+    a_isb();
+
+#if BAD_NULL_PAGE
+    protect_null_page(); // no writing to the vector table after this
 #endif
 
     entry();
@@ -200,7 +233,7 @@ INTPROTO(WAKEUP_PIN_IRQHandler)
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
-__attribute__((section(".isr_vector"), used)) const isr_t g_pfnVectors[] = {
+ISR_VECT const isr_t g_pfnVectors[] = {
     (isr_t) &_estack,
     Reset_Handler,
     NMI_Handler,
@@ -370,17 +403,18 @@ __attribute__((section(".isr_vector"), used)) const isr_t g_pfnVectors[] = {
 };
 #pragma GCC diagnostic pop
 
-#if BAD_RELOCATE_ISR
-// VTOR needs the table aligned to its size rounded up to a power of two
-// (166 entries * 4B -> 1K)
-#define VECTOR_COUNT (sizeof(g_pfnVectors) / sizeof(g_pfnVectors[0]))
-static isr_t g_ramVectors[VECTOR_COUNT] __attribute__((aligned(1024)));
+#if BAD_NULL_PAGE
+static void protect_null_page() {
+    // MemManage instead of escalating to HardFault
+    SCB->SHCSR |= SCB_SHCSR_MEMFAULTENA;
 
-static void relocate_vectors() {
-    for (u32 i = 0; i < VECTOR_COUNT; i++)
-        g_ramVectors[i] = g_pfnVectors[i];
+    MPU->RNR = BAD_NULL_PAGE_REGION;
+    MPU->RBAR = 0;
+    MPU->RASR = (MAP_NoAccess << MPU_RASR_AP_Pos)
+                | (MPU_REGION_SIZE_1KB << MPU_RASR_SIZE_Pos) | MPU_RASR_ENABLE;
 
-    SCB->VTOR = (u32) g_ramVectors;
+    // everything else keeps the default memory map
+    MPU->CTRL = MPU_CTRL_PRIVDEFENA | MPU_CTRL_ENABLE;
     a_dsb();
     a_isb();
 }

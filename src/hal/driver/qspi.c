@@ -63,6 +63,11 @@ void qspi_cmd(
                 | (adSz << QSPI_CCR_ADSIZE_Pos) | (adMd << QSPI_CCR_ADMODE_Pos)
                 | (iMd << QSPI_CCR_IMODE_Pos)
                 | (instruction << QSPI_CCR_INSTRUCTION_Pos);
+
+    if (fMd == QM_MMap) {
+        //  Compiler moving loads before mapping is complete will fault, barrier
+        a_dsb();
+    }
 }
 
 bool qspi_fifo_nonempty() {

@@ -34,7 +34,7 @@
             "id": "example",
             "type": "pickString",
             "description": "Example to debug",
-            "options": ["STMdeck", "memtest", "fast-interrupt"],
+            "options": ["STMdeck", "memtest", "fast-interrupt", "badapple"],
             "default": "STMdeck"
         }
     ]

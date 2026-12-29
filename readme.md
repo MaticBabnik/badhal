@@ -109,7 +109,10 @@ add_executable(my_app main.c)
 target_link_libraries(my_app badhal_hal badhal_bsp badhal_gpio badhal_usart)
 
 # build-time config (defaults in src/core/config.h)
-target_compile_definitions(my_app PRIVATE BAD_RELOCATE_ISR=1)
+target_compile_definitions(my_app PRIVATE BAD_NULL_PAGE=0)
+
+# optional: stack in DTCM instead of D1 (AXI SRAM)
+badhal_set_stack(my_app DTCM)
 
 # optional: badhal_set_linker_script(my_app my_app.ld)
 badhal_add_extra_outputs(my_app) # my_app.bin + flash targets
@@ -151,7 +154,26 @@ Set per app with `target_compile_definitions()`.
 
 | Define | Default | |
 | --- | --- | --- |
-| `BAD_RELOCATE_ISR` | `0` | Copy the vector table to RAM at boot; enables `nvic_set_handler()` |
+| `BAD_RELOCATE_ISR` | `1` | Copy the vector table to the null page (ITCM) at boot; enables `nvic_set_handler()` |
+| `BAD_NULL_PAGE` | `1` | Make the first KiB inaccessible, so null dereferences fault. Enables the MPU and uses region 7 |
+
+### Memory placement
+
+| Macro | Goes to | |
+| --- | --- | --- |
+| `FAST_CODE` | ITCM (63K) | Functions; regular functions they call still run from flash |
+| `FAST_DATA` | DTCM (128K) | Non-const variables; of the DMAs, only MDMA can reach DTCM |
+| `FAST_BSS` | DTCM (shared with `FAST_DATA`) | Zero-initialized variables and buffers; takes no flash |
+| `ISR_VECT` | null page (1K) | The vector table, used by `startup.c` |
+
+Everything except `FAST_BSS` is copied from flash at boot, so it counts towards the
+128K of flash (including zero-initialized `FAST_DATA`).
+
+The stack is at the top of D1 by default; `badhal_set_stack(<app> DTCM)` moves it
+to the top of DTCM. Don't use stack buffers with DMAs other than MDMA then.
+
+Custom linker scripts need to provide the symbols for these sections, see
+`linker/badhal_flash.ld`.
 
 ### CMake options
 

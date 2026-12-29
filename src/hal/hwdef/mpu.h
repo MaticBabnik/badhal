@@ -52,6 +52,7 @@ typedef enum {
 #define MPU_REGION_FULL_ACCESS 0x3
 
 // size in bytes = 2^(size+1)
+#define MPU_REGION_SIZE_1KB 0x9ul
 #define MPU_REGION_SIZE_8MB 0x16ul
 #define MPU_REGION_SIZE_16MB 0x17ul
 #define MPU_REGION_SIZE_32MB 0x18ul

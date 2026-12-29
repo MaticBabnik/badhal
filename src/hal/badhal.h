@@ -19,6 +19,8 @@
 #include "hwdef/systick.h"
 #include "hwdef/ltdc.h"
 #include "hwdef/dma2d.h"
+#include "hwdef/mdma.h"
+#include "hwdef/jpeg.h"
 #include "hwdef/debug.h"
 #include "hwdef/usart.h"
 #include "hwdef/qspi.h"
@@ -33,8 +35,10 @@ PERIPHERAL_DEF(ADC_Common_t, ADC12_Com, 0x40022300);
 PERIPHERAL_DEF(LTDC_t, LTDC, 0x50001000);
 PERIPHERAL_DEF(LTDC_Layer_t, LTDC_Layer1, 0x50001084);
 PERIPHERAL_DEF(LTDC_Layer_t, LTDC_Layer2, 0x50001104);
+PERIPHERAL_DEF(MDMA_t, MDMA, 0x52000000);
 PERIPHERAL_DEF(DMA2D_t, DMA2D, 0x52001000);
 PERIPHERAL_DEF(FLASH_t, FLASH, 0x52002000);
+PERIPHERAL_DEF(JPEG_t, JPEG, 0x52003000);
 PERIPHERAL_DEF(FMC_Bank1_t, FMC_Bank1_R, 0x52004000);
 PERIPHERAL_DEF(FMC_Bank5_6_t, FMC_Bank5_6_R, 0x52004140);
 PERIPHERAL_DEF(QSPI_t, QSPI, 0x52005000);

@@ -53,13 +53,14 @@ badhal_add_module(badhal_hal
 set(_badhal_ld "$<IF:$<BOOL:$<TARGET_PROPERTY:BADHAL_LINKER_SCRIPT>>,$<TARGET_PROPERTY:BADHAL_LINKER_SCRIPT>,${BADHAL_DEFAULT_LINKER_SCRIPT}>")
 target_link_options(badhal_hal INTERFACE
     "-T${_badhal_ld}"
+    "$<$<STREQUAL:$<TARGET_PROPERTY:BADHAL_STACK>,DTCM>:-Wl,--defsym=BAD_STACK_DTCM=1>"
     "-Wl,-Map=$<TARGET_PROPERTY:BINARY_DIR>/$<TARGET_PROPERTY:NAME>.map"
 )
 set_property(TARGET badhal_hal APPEND PROPERTY INTERFACE_LINK_DEPENDS "${_badhal_ld}")
 
 # --- drivers ------------------------------------------------------------------
 
-foreach (drv clock debug gpio ltdc mpu nvic qspi usart)
+foreach (drv clock debug dma2d gpio jpeg ltdc mdma mpu nvic qspi usart)
     badhal_add_module(badhal_${drv}
         SOURCES ${CMAKE_CURRENT_LIST_DIR}/hal/driver/${drv}.c
         DEPS badhal_hal
@@ -98,5 +99,10 @@ badhal_add_module(badhal_loader
 
 badhal_add_module(badhal_memtest
     SOURCES ${CMAKE_CURRENT_LIST_DIR}/misc/memtest67.c
+    DEPS badhal_core
+)
+
+badhal_add_module(badhal_mjp
+    SOURCES ${CMAKE_CURRENT_LIST_DIR}/lib/mjp/mjp.c
     DEPS badhal_core
 )

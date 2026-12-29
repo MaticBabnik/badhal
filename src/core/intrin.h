@@ -17,6 +17,19 @@ INLINE_ALWAYS void a_dsb() {
     asm volatile("dsb sy" ::: "memory");
 }
 
+// Mask interrupts, returns the previous state for a_irq_restore
+INLINE_ALWAYS u32 a_irq_save() {
+    u32 primask;
+    asm volatile("mrs %0, primask\n"
+                 "cpsid i"
+                 : "=r"(primask)::"memory");
+    return primask;
+}
+
+INLINE_ALWAYS void a_irq_restore(u32 primask) {
+    asm volatile("msr primask, %0" ::"r"(primask) : "memory");
+}
+
 INLINE_ALWAYS void a_nop() {
     asm volatile("nop");
 }

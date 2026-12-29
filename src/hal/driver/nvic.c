@@ -38,10 +38,26 @@ void nvic_clear_pending(NVIC_IRQ_t irq) {
 
 #if BAD_RELOCATE_ISR
 void nvic_set_handler(NVIC_IRQ_t irq, isr_t handler) {
-    isr_t *table = (isr_t *) SCB->VTOR;
+    volatile isr_t *table = (volatile isr_t *) SCB->VTOR;
+
+#if BAD_NULL_PAGE
+    // the table is in the null page, unlock it for the write
+    u32 primask = a_irq_save();
+    MPU->RNR = BAD_NULL_PAGE_REGION;
+    u32 rasr = MPU->RASR;
+    MPU->RASR = 0;
+    a_dsb();
+    a_isb();
+#endif
 
     table[irq + 16] = handler; // first 16 entries are system exceptions
     a_dsb();
+
+#if BAD_NULL_PAGE
+    MPU->RASR = rasr;
+    a_dsb();
+    a_irq_restore(primask);
+#endif
     a_isb();
 }
 #endif

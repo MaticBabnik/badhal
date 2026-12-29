@@ -33,6 +33,17 @@ function(badhal_set_linker_script target script)
     set_target_properties(${target} PROPERTIES BADHAL_LINKER_SCRIPT "${script}")
 endfunction()
 
+# badhal_set_stack(<target> <D1|DTCM>)
+#
+# Where the stack goes; D1 (AXI SRAM) if not called. DTCM is faster, but only
+# MDMA can reach it: don't pass stack buffers to other DMAs.
+function(badhal_set_stack target region)
+    if (NOT region MATCHES "^(D1|DTCM)$")
+        message(FATAL_ERROR "badhal_set_stack: expected D1 or DTCM, got '${region}'")
+    endif()
+    set_target_properties(${target} PROPERTIES BADHAL_STACK "${region}")
+endfunction()
+
 # _badhal_add_burn_targets(<name> <target> <bin>)
 #
 # <name> / <name>-reset flash <target>'s .bin with st-flash.
