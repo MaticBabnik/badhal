@@ -2,7 +2,7 @@
 
 void swo_init(u32 swo_freq) {
     // Set up Debug Output (SWO) to be used for logging
-    DBGMCU->CR |= DBGMCU_CR_TRACE_IOEN;
+    DBGMCU->CR |= DBGMCU_CR_TRACECLKEN;
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA;
 
     TPI->SPPR = 2; // Select NRZ mode for SWO

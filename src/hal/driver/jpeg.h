@@ -50,6 +50,9 @@ bool jpeg_conv_done();
 
 void jpeg_clear_flags();
 
+// clears just the given flags (JPEG_SR_EOCF, JPEG_SR_HPDF)
+void jpeg_clear_interrupts(u32 flags);
+
 void jpeg_enable_interrupts(u32 mask);
 
 void jpeg_disable_interrupts(u32 mask);

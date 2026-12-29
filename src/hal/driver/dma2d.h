@@ -41,6 +41,16 @@ u32 dma2d_wait();
 
 void dma2d_abort();
 
+// mask: DMA2D_CR_xxIE
+void dma2d_enable_interrupts(u32 mask);
+
+void dma2d_disable_interrupts(u32 mask);
+
+// flags: DMA2D_ISR_xxIF
+u32 dma2d_get_interrupts();
+
+void dma2d_clear_interrupts(u32 flags);
+
 // starts JPEG MCU blocks -> out, w x h pixels; inPad = MCU-padded width - w
 void dma2d_ycbcr_convert(
     const void *in,

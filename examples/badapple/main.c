@@ -20,15 +20,9 @@
 #include "lib/sprintf/sprintf.h"
 #include "lib/text/text.h"
 
-static volatile u32 _crash_serial_ready = 0;
 static char printbuf[1024];
-void _crash_puts(const char *str);
-void _crash_printf(const char *fmt, ...);
-#define CRASH_PUTS _crash_puts
-#define CRASH_PRINTF _crash_printf
-#define CRASH_IMPL
-#include "bsp/crash.h"
 
+#include "interrupts.h"
 #include "loader/loader.h"
 
 // SDRAM framebuffer base address; uncached
@@ -45,10 +39,8 @@ void _crash_printf(const char *fmt, ...);
 static u8 *const l1fb1 = (u8 *) (SDRAMF_BASE);
 static u8 *const l1fb2 = (u8 *) (SDRAMF_BASE + FB16_SIZE);
 static u8 *const l2fb = (u8 *) (SDRAMF_BASE + 2 * FB16_SIZE);
-static u8 *volatile l1draw = l1fb1;
-static u8 *volatile l1disp = l1fb2;
-volatile i32 ltdcSwap = 0;
-volatile i32 frameWait = 0;
+u8 *volatile l1draw = l1fb1;
+u8 *volatile l1disp = l1fb2;
 
 u8 qspi_jedec_ids[2][3];
 
@@ -56,29 +48,12 @@ u8 qspi_jedec_ids[2][3];
 #define JPEG_OUT_SIZE (192 * 1024)
 static u8 jpegOut[JPEG_OUT_SIZE] __attribute__((aligned(32)));
 
-#define MDMA_CH_JIN 0
-#define MDMA_CH_JOUT 1
-
 void printf(const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
     stbsp_vsnprintf(printbuf, 1024, fmt, args);
     va_end(args);
     usart_send_string(USART3, printbuf);
-}
-
-void _crash_printf(const char *fmt, ...) {
-    if (!_crash_serial_ready) return;
-
-    va_list args;
-    va_start(args, fmt);
-    stbsp_vsnprintf(printbuf, 1024, fmt, args);
-    va_end(args);
-    usart_send_string(USART3, printbuf);
-}
-
-void _crash_puts(const char *str) {
-    if (_crash_serial_ready) usart_send_string(USART3, str);
 }
 
 static void deblock_gray(
@@ -119,13 +94,15 @@ static void blit_frame(const JPEG_Info_t *info, u8 *fb, u32 x0, u32 y0) {
     u32 w = min(info->width, 480 - x0);
     u32 h = min(info->height, 272 - y0);
 
+    dma2dErr = 0;
+    dma2dDone = false;
     dma2d_ycbcr_convert(
         jpegOut, info->mcusPerRow * info->mcuW - w,
         (DMA2D_ChromaSS_t) (info->subsampling - JSS_444),
         fb + (y0 * 480 + x0) * 2, 480, D2CM_RGB565, w, h
     );
-    u32 err = dma2d_wait();
-    if (err) printf("dma2d error %02X\r\n", err);
+    SLEEP_WHILE(!dma2dDone);
+    if (dma2dErr) printf("dma2d error %02X\r\n", dma2dErr);
 }
 
 static void set_video_format(JPEG_Subsampling_t ss) {
@@ -149,10 +126,8 @@ static void set_video_format(JPEG_Subsampling_t ss) {
 }
 
 static void swap_and_wait() {
-    ltdcSwap = 1;
-    while (ltdcSwap) {
-        // a_wfi();
-    }
+    ltdcSwap = SWAP_Requested;
+    SLEEP_WHILE(ltdcSwap != SWAP_Idle);
 }
 
 static const MDMA_Config_t jinCfg = {
@@ -182,7 +157,7 @@ static const MDMA_Config_t joutCfg = {
     .prio = MPL_VeryHigh,
 };
 
-static bool decode_frame_dma(const MjpFrameInfo *fr, JPEG_Info_t *info) {
+static bool decode_frame_dma(const MjpFrameInfo *fr) {
     // overreading past the frame is fine, the codec stops at EOI
     u32 inLen = (fr->dataLength + 3) & ~3u;
     u32 inBlock = min(inLen, 65536u);
@@ -192,46 +167,39 @@ static bool decode_frame_dma(const MjpFrameInfo *fr, JPEG_Info_t *info) {
     sys_dcache_invalidate_range(jpegOut, JPEG_OUT_SIZE);
 
     jpeg_decode_setup();
+    decode_irq_reset(JPEG_OUT_SIZE);
+
     mdma_ch_config(MDMA_CH_JIN, &jinCfg);
     mdma_ch_transfer(MDMA_CH_JIN, fr->dataStart, (void *) &JPEG->DIR, inBlock, inBlocks);
+    mdma_ch_enable_interrupts(MDMA_CH_JIN, MDMA_CxCR_TEIE);
     mdma_ch_config(MDMA_CH_JOUT, &joutCfg);
     mdma_ch_transfer(
         MDMA_CH_JOUT, (const void *) &JPEG->DOR, jpegOut, 65536,
         JPEG_OUT_SIZE / 65536
     );
+    mdma_ch_enable_interrupts(MDMA_CH_JOUT, MDMA_CxCR_TEIE);
     mdma_ch_enable(MDMA_CH_JIN);
     mdma_ch_enable(MDMA_CH_JOUT);
+    jpeg_enable_interrupts(JPEG_CR_HPDIE | JPEG_CR_EOCIE);
     jpeg_dma_enable(true, true);
     jpeg_start();
 
-    bool ok = true, gotInfo = false;
+    // the handlers in interrupts.c take it from here
     u32 t0 = sys_get_tick();
-    while (!jpeg_conv_done() || (jpeg_status() & JPEG_SR_OFNEF)
-           || (mdma_ch_flags(MDMA_CH_JOUT) & MDMA_CxISR_CRQA)) {
-        // CONFR reads 0 between EOC and stop, grab it now
-        if (!gotInfo && jpeg_header_done()) {
-            gotInfo = true;
-            if (!jpeg_get_info(info) || info->outBytes > JPEG_OUT_SIZE) {
-                ok = false;
-                break;
-            }
-        }
-        if (mdma_ch_error(MDMA_CH_JIN) || mdma_ch_error(MDMA_CH_JOUT)
-            || sys_get_tick() - t0 > 100) {
-            ok = false;
-            break;
-        }
-    }
+    SLEEP_WHILE(decState == DEC_Busy && sys_get_tick() - t0 <= 100);
 
-    if (ok && !gotInfo && jpeg_header_done()) {
-        gotInfo = true;
-        ok = jpeg_get_info(info) && info->outBytes <= JPEG_OUT_SIZE;
-    }
+    // stop the interrupts first, so the state can't change anymore
+    jpeg_disable_interrupts(JPEG_CR_HPDIE | JPEG_CR_EOCIE);
+    a_dsb();
+    DecodeState_t state = decState;
 
-    if (!ok) {
+    if (state != DEC_Done) {
         printf(
-            "jpeg dma: FAIL SR=%08X in=%08X out=%08X\r\n", jpeg_status(),
-            mdma_ch_error(MDMA_CH_JIN), mdma_ch_error(MDMA_CH_JOUT)
+            "jpeg dma: FAIL (%s) SR=%08X in=%08X out=%08X\r\n",
+            state == DEC_Busy        ? "timeout"
+            : state == DEC_BadHeader ? "bad header"
+                                     : "dma error",
+            jpeg_status(), decInErr, decOutErr
         );
     }
 
@@ -242,7 +210,7 @@ static bool decode_frame_dma(const MjpFrameInfo *fr, JPEG_Info_t *info) {
     jpeg_flush();
     jpeg_clear_flags();
 
-    return ok && gotInfo;
+    return state == DEC_Done;
 }
 
 #define MAX_VIDEOS 8
@@ -310,6 +278,11 @@ static i32 main() {
     jpeg_init();
     dma2d_init();
 
+    dma2d_enable_interrupts(DMA2D_CR_TCIE | DMA2D_CR_TEIE | DMA2D_CR_CEIE);
+    nvic_enable_irq(NI_JPEG);
+    nvic_enable_irq(NI_MDMA);
+    nvic_enable_irq(NI_DMA2D);
+
     i32 fmt = -1;
     u32 frame = 0, played = 0, start = sys_get_tick();
     bool prev = gpio_read(GPIOC, 13);
@@ -333,24 +306,22 @@ static i32 main() {
         prev = now;
 
         MjpFrameInfo fr;
-        JPEG_Info_t info;
         mjp_framedata(mjp, &fr, frame);
 
-        if (!decode_frame_dma(&fr, &info)) {
+        if (!decode_frame_dma(&fr)) {
             printf("frame %u: decode failed\r\n", frame);
             for (;;) {
             }
         }
 
-        if ((i32) info.subsampling != fmt) {
-            fmt = info.subsampling;
-            set_video_format(info.subsampling);
+        if ((i32) decInfo.subsampling != fmt) {
+            fmt = decInfo.subsampling;
+            set_video_format(decInfo.subsampling);
         }
-        blit_frame(&info, l1draw, 0, 0);
+        blit_frame(&decInfo, l1draw, 0, 0);
 
         u32 due = start + played * 1000 / mjp->fps;
-        while ((i32) (sys_get_tick() - due) < 0) {
-        }
+        SLEEP_WHILE((i32) (sys_get_tick() - due) < 0);
         swap_and_wait();
 
         played++;
@@ -443,34 +414,6 @@ static void setup_ltdc_v2() {
     // just in case :)
     ltdc_reload_now();
     ltdc_enable();
-}
-
-void LTDC_IRQHandler() {
-    u32 i = ltdc_get_interrupts();
-
-    if ((i & LTDC_INT_LINE) && ltdcSwap == 1) {
-        // swap buffers
-        u8 *tmp = l1disp;
-        l1disp = l1draw;
-        l1draw = tmp;
-
-        // assign new display buffer and trigger reload
-        ltdc_layer_swap_buffer(LTDC_Layer1, (u32) l1disp);
-        ltdc_reload_vblank();
-
-        // the old buffer is still scanned out until the reload lands
-        ltdcSwap = 2;
-    }
-
-    if ((i & LTDC_INT_RELOAD) && ltdcSwap == 2) {
-        ltdcSwap = 0;
-    }
-
-    if ((i & LTDC_INT_LINE) && frameWait) {
-        frameWait = 0;
-    }
-
-    ltdc_clear_interrupts(i);
 }
 
 static void setup_qspi_common() {
@@ -595,6 +538,9 @@ static void setup_qspi_mmap() {
 
 void entry() {
     // don't mess with ordering around here too much
+    // keep the debugger working while we sleep in WFI
+    DBGMCU->CR |= DBGMCU_CR_DBGSLEEP_D1 | DBGMCU_CR_D1DBGCKEN;
+
     bsp_earlyinit();
     bsp_init_ext_mem();
 
@@ -625,7 +571,7 @@ void entry() {
     gpio_init_alt(GPIOB, 10, 7, GP_PullUp, GS_Medium, GO_PushPull);
     gpio_init_alt(GPIOB, 11, 7, GP_None, GS_Medium, GO_PushPull);
     usart_setup_basic(USART3, 921600);
-    _crash_serial_ready = 1;
+    crashSerialReady = 1;
 
     // clear framebuffers
     memset32(l1fb1, 0, FB16_SIZE / 4);

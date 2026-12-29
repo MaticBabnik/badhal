@@ -62,6 +62,11 @@ void jpeg_clear_flags() {
     JPEG->CFR = JPEG_CFR_CEOCF | JPEG_CFR_CHPDF;
 }
 
+void jpeg_clear_interrupts(u32 flags) {
+    // CFR bits match SR
+    JPEG->CFR = flags & (JPEG_CFR_CEOCF | JPEG_CFR_CHPDF);
+}
+
 void jpeg_enable_interrupts(u32 mask) {
     JPEG->CR |= mask & JPEG_CR_IE_Msk;
 }

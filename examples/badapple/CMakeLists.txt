@@ -1,4 +1,4 @@
-add_executable(badapple main.c)
+add_executable(badapple main.c interrupts.c)
 
 target_link_libraries(badapple
     badhal_hal

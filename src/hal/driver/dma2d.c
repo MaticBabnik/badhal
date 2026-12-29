@@ -29,6 +29,22 @@ void dma2d_abort() {
     }
 }
 
+void dma2d_enable_interrupts(u32 mask) {
+    DMA2D->CR |= mask;
+}
+
+void dma2d_disable_interrupts(u32 mask) {
+    DMA2D->CR &= ~mask;
+}
+
+u32 dma2d_get_interrupts() {
+    return DMA2D->ISR;
+}
+
+void dma2d_clear_interrupts(u32 flags) {
+    DMA2D->IFCR = flags;
+}
+
 void dma2d_ycbcr_convert(
     const void *in,
     u32 inPad,

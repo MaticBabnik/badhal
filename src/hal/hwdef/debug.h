@@ -87,7 +87,9 @@ typedef struct {
 #define DBGMCU_IDCODE_DEVID_Pos 0
 #define DBGMCU_IDCODE_DEVID_Msk (0xFFFul << DBGMCU_IDCODE_DEVID_Pos)
 
-#define DBGMCU_CR_TRACE_IOEN 0x1
+#define DBGMCU_CR_DBGSLEEP_D1 (1ul << 0)
+#define DBGMCU_CR_TRACECLKEN (1ul << 20)
+#define DBGMCU_CR_D1DBGCKEN (1ul << 21)
 #define CoreDebug_DEMCR_TRCENA 0x01000000
 
 #define ITM_TCR_ITMENA (1 << 0)
